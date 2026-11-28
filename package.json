@@ -1,0 +1,15 @@
+{
+  "name": "opencode-llama",
+  "version": "0.1.0",
+  "description": "OpenCode provider plugin: rich model discovery for llama.cpp (upstream + ruby fork) and llama-swap",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "keywords": ["opencode", "opencode-plugin", "llama.cpp", "llama-swap"],
+  "license": "MIT"
+}

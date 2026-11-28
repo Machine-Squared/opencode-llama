@@ -1,0 +1,105 @@
+# opencode-llama
+
+OpenCode V2 plugin: rich, live model discovery for **llama.cpp** (upstream, ruby
+fork, fork router mode) and **llama-swap**, registered as OpenCode providers
+whose chat requests are still served by the stock
+`@opencode/ai/providers/openai-compatible` package.
+
+The "specialization" is entirely the catalog layer: per-model context/input/output
+limits, tool + modality capabilities, and reasoning-effort variants derived from
+the live server — which stock `modelsDiscovery` cannot produce (no variants, no
+llama-swap profiles, no ruby-fork caps).
+
+## Layout
+
+- `src/catalog.ts` — pure logic: raw `/v1/models` + `/props` payloads → `Model.Info[]`. No imports; fully unit-tested.
+- `src/inspect.ts` — network probes; every probe fail-soft (missing endpoint = defaults, never an exception).
+- `src/index.ts` — plugin wiring (`Plugin.define`, provider transform, reload-gated refresh loop, debug persistence).
+- `tests/` — `node --test "tests/**/*.test.ts"` (26 tests, mock HTTP servers + fixtures).
+- `scripts/live-check.ts` — read-only live probe: `node scripts/live-check.ts http://127.0.0.1:9930`.
+- `scripts/mock-swap.ts` — mock llama-swap for the e2e smoke test.
+
+## Server-kind detection (per configured URL)
+
+| kind | signal |
+|---|---|
+| `llama-swap` | `GET /api/version` → `{version, commit, build_date}` |
+| `router` | `/v1/models` entries have `source`/`status` (ruby fork built-in router) |
+| `llama-fork` | `owned_by: llamacpp` + `/props.chat_template_caps` or `/progress` answers |
+| `llama-server` | `owned_by: llamacpp`, plain props / no fork signals |
+| `openai` | any other OpenAI-ish `/v1/models` |
+| `unknown` | unreachable → keep last good state / `extraModels` |
+
+## What discovery reads where
+
+- **llama-swap**: `/v1/models` → context_length, `meta.llamaswap.{max_input_tokens,max_output_tokens,type}`, capabilities flags (function_calling, vision…), selector/profile entries (name kept, `Profile:` prefix added only if plain). `/props?model=<id>` is **model-dispatched and LOADS models** — only probed for entries already `status == loaded` and never for selectors. `api/profiles` (different feature) is empty on this setup; selectors carry no context → use `modelOverrides`.
+- **llama.cpp / ruby fork**: `/props` → `default_generation_settings.n_ctx` (served ctx), `params.n_predict` (output cap, when > 0), `modalities.{vision,video,audio}`, `chat_template_caps.{supports_tool_calls,supports_reasoning_effort,reasoning_effort_levels}`. `/progress` (fork-only) = fork identity signal. `compatibility.reasoningField = "reasoning_content"` set for llama kinds.
+- **vanilla llama.cpp**: `/v1/models` `max_context` only; missing `/props` must NOT fail.
+- **router**: server `/props` only applied to `status == running` entries / alias matches.
+
+## Live-environment notes (verified 2026-11-28 vs :9930, llama-swap v277)
+
+- Detection + 41 models + loaded-model `/props` probe all work read-only.
+- The ruby fork currently reports `reasoning_effort_levels: ["max"]` for
+  Qwen3.8-Flash-Next-Tiered — discovery is faithful to the server; Melody's
+  manual low/medium/high/xhigh ladder comes from `effortsByModel` /
+  `modelOverrides` (same trick her NixOS `providers.nix` does).
+- Profiles (`coder`, `coder-mtp`, `coder-unsafe`) expose no context via swap →
+  200k fallback unless overridden.
+
+## Options (plugin `options` in opencode.json)
+
+```jsonc
+{
+  "refreshMs": 60000,            // poll interval
+  "probeTimeoutMs": 5000,
+  "servers": [{
+    "url": "http://192.168.0.3:9930/v1",
+    "id": "llama-swap",          // default: kind or host-slug derived
+    "name": "llama-swap",
+    "kind": "auto",              // | llama-swap | llama-server | llama-fork | router | openai
+    "apiKey": null, "headers": {},
+    "package": "@opencode/ai/providers/openai-compatible", // request handler (custom fork can be swapped in)
+    "include": ["*"], "exclude": [],
+    "probeProps": true,
+    "defaultContext": 200000, "defaultOutput": 32000,
+    "efforts": ["low", "medium", "high"],
+    "effortsByModel": { "*Tiered*": ["low", "medium", "high", "xhigh", "max"] },
+    "thinkingVariants": true,    // adds "noreasoning" (reasoningEffort none + enable_thinking=false)
+    "modelOverrides": { "coder*": { "context": 131072 } },
+    "extraModels": []            // manual entries, survive server downtime
+  }]
+}
+```
+
+Provider settings always include `headerTimeout: false, chunkTimeout: false`
+(llama-swap holds requests open while loading) + `baseURL = <url>/v1`.
+
+Debug snapshot per server is persisted at storage key `opencode-llama/<providerID>`
+(catalog + raw probe inventory).
+
+## Status / TODO
+
+- [x] catalog builder (26 unit tests green)
+- [x] probe/detection (unit tests green)
+- [x] live check against real llama-swap :9930
+- [ ] e2e smoke test with the real `opencode` binary in an isolated HOME
+      (`opencode models` listing `llama-swap/Mock-Tiered#low` etc.):
+      1. `node scripts/mock-swap.ts 19930 &`
+      2. `HOME=/tmp/opencode-llama-test opencode models`
+         using `/tmp/opencode-llama-test/opencode.json` (already written;
+         `plugins: [{ package: "/home/melody/Projects/opencode-llama", options: {...} }]`
+         — the smoke test still needs the plugin `options.servers` entry
+         pointing at `http://127.0.0.1:19930`).
+      NOTE: schema-confirmed key is `"plugins"` (array of string |
+      `{package, options}` — packages/schema/src/config/plugin.ts).
+- [ ] integrate into NixOS `modules/llm/opencode/hm-module.nix`: add plugin
+      entry, drop the hand-written llama-swap model list + `modelsDiscovery: false`
+      workaround (keep overrides for effort ladders + profile contexts).
+
+## Conventions
+
+- Commit as M² / machineonamission+machinesquared@gmail.com (local config set),
+  push `M2_SQUARE_TOKEN=$(gh auth token) git push`.
+- Never edit `~/.config/opencode/opencode.json` by hand — generated by
+  `~/Projects/NIXOS/modules/llm/opencode/hm-module.nix`.
