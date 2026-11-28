@@ -83,16 +83,19 @@ Debug snapshot per server is persisted at storage key `opencode-llama/<providerI
 - [x] catalog builder (26 unit tests green)
 - [x] probe/detection (unit tests green)
 - [x] live check against real llama-swap :9930
-- [ ] e2e smoke test with the real `opencode` binary in an isolated HOME
-      (`opencode models` listing `llama-swap/Mock-Tiered#low` etc.):
-      1. `node scripts/mock-swap.ts 19930 &`
-      2. `HOME=/tmp/opencode-llama-test opencode models`
-         using `/tmp/opencode-llama-test/opencode.json` (already written;
-         `plugins: [{ package: "/home/melody/Projects/opencode-llama", options: {...} }]`
-         — the smoke test still needs the plugin `options.servers` entry
-         pointing at `http://127.0.0.1:19930`).
-      NOTE: schema-confirmed key is `"plugins"` (array of string |
-      `{package, options}` — packages/schema/src/config/plugin.ts).
+- [x] e2e smoke test with the real `opencode` binary (2026-11-28, PASSED):
+      mock llama-swap on :19930 + isolated `HOME=/tmp/opencode-llama-test`
+      (config `/tmp/opencode-llama-test/opencode.json`, key
+      `"plugins": [{package, options}]` — schema-confirmed, array of string |
+      `{package, options}`, packages/schema/src/config/plugin.ts).
+      Verified: `opencode models` lists `llama-swap/Mock-Tiered` + `Mock Cold`;
+      loaded model got full `low/medium/high/xhigh/max+noreasoning` ladder from
+      mocked `chat_template_caps`, limits `163840/150000/32000`; unloaded model
+      got fallback ladder, props NOT probed (no swap), tools=false honored.
+      Inspecting the catalog over HTTP: `opencode serve --port N` prints
+      `server password <pw>` to stdout; API is Basic auth `opencode:<pw>`;
+      `/api/provider/<id>` = provider info only, `/api/model?providerID=<id>`
+      = full Model.Info catalog. (`opencode serve` rejects `--standalone`.)
 - [ ] integrate into NixOS `modules/llm/opencode/hm-module.nix`: add plugin
       entry, drop the hand-written llama-swap model list + `modelsDiscovery: false`
       workaround (keep overrides for effort ladders + profile contexts).
