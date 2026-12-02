@@ -279,6 +279,40 @@ test("extraModels merges into existing model, keeping discovered capabilities", 
   assert.deepEqual(models[0].variants.map((v) => v.id), ["low", "high", "noreasoning"])
 })
 
+test("extraModels audio/image flags add modalities without clobbering discovered ones", () => {
+  // gemma-4-12b-audio case: server advertises vision only, Nix says audio too
+  const models = buildModels({
+    providerID: "p",
+    kind: "llama-swap",
+    payload: { data: [{ id: "m1", owned_by: "llama-swap", context_length: 4096, capabilities: { vision: true } }] },
+    propsByModel: {},
+    options: { extraModels: [{ id: "m1", image: true, audio: true }] },
+  })
+  assert.deepEqual(models[0].capabilities.input, ["text", "image", "audio"])
+})
+
+test("extraModels audio:false removes a discovered audio modality; image untouched", () => {
+  const models = buildModels({
+    providerID: "p",
+    kind: "llama-swap",
+    payload: { data: [{ id: "m1", owned_by: "llama-swap", architecture: { input_modalities: ["text", "image", "audio"] } }] },
+    propsByModel: {},
+    options: { extraModels: [{ id: "m1", audio: false }] },
+  })
+  assert.deepEqual(models[0].capabilities.input, ["text", "image"])
+})
+
+test("extraModels-only model with audio gets audio in capabilities.input", () => {
+  const models = buildModels({
+    providerID: "p",
+    kind: "llama-swap",
+    payload: { data: [] },
+    propsByModel: {},
+    options: { extraModels: [{ id: "rescue-audio", context: 32768, image: true, audio: true }] },
+  })
+  assert.deepEqual(models[0].capabilities.input, ["text", "image", "audio"])
+})
+
 test("thinkingVariants false removes noreasoning", () => {
   const models = buildModels({ providerID: "p", kind: "llama-swap", payload: { data: [{ id: "m1", owned_by: "llama-swap" }] }, propsByModel: {}, options: { thinkingVariants: false } })
   assert.deepEqual(models[0].variants.map((v) => v.id), DEFAULT_EFFORTS)

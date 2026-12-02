@@ -72,6 +72,9 @@ export interface ExtraModel {
   thinkingVariants?: boolean
   enabled?: boolean
   image?: boolean
+  /** native audio-input model: adds "audio" to capabilities.input, which is
+   *  the gate OpenCode checks before letting audio parts into the request */
+  audio?: boolean
   body?: Record<string, unknown>
   settings?: Record<string, unknown>
   compatibility?: Record<string, unknown>
@@ -312,7 +315,20 @@ function mergeExtraModels(models: ModelLike[], options: CatalogOptions, provider
         merged.variants = buildVariants(extra.efforts, extra.thinkingVariants ?? hadThinking)
       }
       if (extra.tools !== undefined) merged.capabilities.tools = extra.tools
-      if (extra.image !== undefined) merged.capabilities.input = extra.image ? ["text", "image"] : ["text"]
+      if (extra.image !== undefined || extra.audio !== undefined) {
+        // add/remove the flagged modalities on the discovered input; replacing
+        // the whole array (as an old build did for image) clobbers audio
+        const input = new Set(existing.capabilities.input)
+        if (extra.image !== undefined) {
+          if (extra.image) input.add("image")
+          else input.delete("image")
+        }
+        if (extra.audio !== undefined) {
+          if (extra.audio) input.add("audio")
+          else input.delete("audio")
+        }
+        merged.capabilities.input = [...input]
+      }
       if (extra.settings) merged.settings = { ...merged.settings, ...extra.settings }
       if (extra.body) merged.body = { ...merged.body, ...extra.body }
       if (extra.compatibility) merged.compatibility = { ...merged.compatibility, ...extra.compatibility }
@@ -334,7 +350,11 @@ function buildExtraModel(extra: ExtraModel, providerID: string, efforts: string[
     ...(extra.compatibility ? { compatibility: extra.compatibility } : {}),
     ...(extra.settings ? { settings: extra.settings } : {}),
     ...(extra.body ? { body: extra.body } : {}),
-    capabilities: { tools: extra.tools ?? true, input: extra.image ? ["text", "image"] : ["text"], output: ["text"] },
+    capabilities: {
+      tools: extra.tools ?? true,
+      input: ["text", ...(extra.image ? ["image"] : []), ...(extra.audio ? ["audio"] : [])],
+      output: ["text"],
+    },
     variants: buildVariants(efforts, thinking),
     time: { released: 0 },
     cost: [],
