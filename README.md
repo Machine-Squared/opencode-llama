@@ -54,6 +54,33 @@ build step; load the directory directly as a path plugin.
 
 Full option reference and per-server kind table: [AGENTS.md](./AGENTS.md).
 
+## `listen` — audio MCP server
+
+OpenCode never sends audio attachments to models, but MCP tool results do pass
+audio through. `src/mcp-listen.ts` is a tiny stdio MCP server that lets a model
+*hear* a file: any container/codec in, normalized 16 kHz mono WAV (or passthrough
+for wav/mp3) out as an MCP `audio` content part. Needs `ffmpeg` on PATH (or
+`FFMPEG`/`FFPROBE` env overrides).
+
+```jsonc
+// opencode.json
+{
+  "mcp": {
+    "servers": {
+      "audio": {
+        "type": "local",
+        "command": ["bun", "/path/to/opencode-llama/src/mcp-listen.ts"]
+      }
+    }
+  }
+}
+```
+
+The model then calls `listen` with `{ path, start?, duration? }` (absolute
+paths only) and receives the clip — fed straight into the next request's
+`input_audio`. On NixOS this is wired by `~/Projects/NIXOS`
+`modules/llm/opencode/settings.nix`.
+
 ## Tests
 
 ```sh

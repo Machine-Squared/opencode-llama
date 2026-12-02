@@ -15,9 +15,46 @@ llama-swap profiles, no ruby-fork caps).
 - `src/catalog.ts` — pure logic: raw `/v1/models` + `/props` payloads → `Model.Info[]`. No imports; fully unit-tested.
 - `src/inspect.ts` — network probes; every probe fail-soft (missing endpoint = defaults, never an exception).
 - `src/index.ts` — plugin wiring (`Plugin.define`, provider transform, reload-gated refresh loop, debug persistence).
-- `tests/` — `node --test "tests/**/*.test.ts"` (26 tests, mock HTTP servers + fixtures).
+- `tests/` — `node --test "tests/**/*.test.ts"` (55 tests: catalog/probe + audio-core).
+- `src/audio-core.ts` / `src/mcp-listen.ts` — the `listen` audio MCP server (see below).
 - `scripts/live-check.ts` — read-only live probe: `node scripts/live-check.ts http://127.0.0.1:9930`.
 - `scripts/mock-swap.ts` — mock llama-swap for the e2e smoke test.
+
+## `listen` — audio MCP server (2026-12-01)
+
+Why it exists: **OpenCode V2 never carries audio in the attachment pipeline** —
+docs are explicit ("AVIF, BMP, audio, video, and other binary prompt attachments
+are not included in the model request") and the `read` tool has no audio path.
+`capabilities.input: ["audio"]` is a real modality flag (`unsupportedMedia()`
+in `core/src/session/model-request.ts` gates it), so the model advertises
+audio, but nothing reaches it. The ONE path audio can take: **MCP tool
+results**. `core/src/mcp/client.ts` `toCallToolResult` maps MCP `audio` content
+parts (camelCase `mimeType`) to session media parts; `aisdk.ts` turns tool-
+result media into AI SDK file parts re-attached to the following user message;
+`@ai-sdk/openai-compatible` serializes them as OpenAI `input_audio: {data,
+format}` — but ONLY for mediaType `audio/wav|mp3|mpeg` (anything else throws
+UnsupportedFunctionalityError, incl. flac/ogg). So the server sniffs magic
+bytes (not extensions), passes wav/mp3 through when untrimmed, and ffmpeg-
+normalizes everything else to 16 kHz mono pcm_s16le WAV (`LISTEN_SAMPLE_RATE`/
+`LISTEN_CHANNELS`/`LISTEN_MAX_BYTES` env overrides; default 24 MiB cap).
+
+llama.cpp side (README, current master): `input_audio.data` takes raw base64,
+remote URL, or `file://` path (needs `--media-path`); format is AUTO-DETECTED
+by miniaudio (mp3/wav/flac) — `input_audio.format` is ignored. So base64 WAV
+is the model-agnostic intersection: works on llama.cpp, llama-swap (passes
+through), and satisfies the SDK whitelist.
+
+JSON-RPC is newline-delimited stdio; `initialize` echoes the requested
+protocolVersion when known (else 2025-06-18); OpenCode speaks legacy MCP up to
+2025-11-25 and requires only `tools` capability. Tool errors are returned as
+`isError` tool results, never protocol errors. Smoke-tested live: full
+handshake + `tools/call` over a real WAV through both bun and node runtimes.
+
+NixOS wiring: `mcp.servers.audio` in `modules/llm/opencode/settings.nix`,
+gated `llamaPlugin != null && bun != null && ffmpeg != null` (tablet
+unchanged); `command = ["${bun}/bin/bun" "${llamaPlugin}/src/mcp-listen.ts"]`,
+`environment.FFMPEG/FFPROBE` → nixpkgs ffmpeg. `bun`/`ffmpeg` are passed into
+settings.nix by hm-module.nix (lazy on tablet).
 
 ## Server-kind detection (per configured URL)
 
